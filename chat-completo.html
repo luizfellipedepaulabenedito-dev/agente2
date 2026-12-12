@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<script>
+// ========== PREENCHA SÓ AQUI (mantenha as aspas) ==========
+const cfg = {
+  webhook: "http://localhost:5678/webhook/Agente",
+  chave:   "sk_ba25bab5ade35b2444e1930b72bf30eaeb09761ed8c7b50b",
+  voz:     "NFmEzNOony1UsEJGXLth"
+};
+// ===========================================================
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+<style>
+  :root { color-scheme: light dark; --fundo:#eef1f4; --caixa:#fff; --texto:#17202a; --bot:#e6eaf0; --borda:#d5dbe3; --cor:#1f5eff; }
+  @media (prefers-color-scheme: dark) { :root { --fundo:#10151c; --caixa:#18202a; --texto:#e8edf3; --bot:#252f3c; --borda:#303b49; } }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:system-ui,sans-serif; background:var(--fundo); color:var(--texto); height:100dvh; display:flex; justify-content:center; }
+  main { width:100%; max-width:640px; display:flex; flex-direction:column; background:var(--caixa); }
+  #mensagens { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:82%; padding:10px 14px; border-radius:16px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .eu { align-self:flex-end; background:var(--cor); color:#fff; border-bottom-right-radius:4px; }
+  .bot { align-self:flex-start; background:var(--bot); border-bottom-left-radius:4px; }
+  form { display:flex; gap:8px; padding:12px; border-top:1px solid var(--borda); }
+  textarea { flex:1; resize:none; font:inherit; font-size:16px; padding:10px 14px; border:1px solid var(--borda); border-radius:12px; background:transparent; color:inherit; }
+  button { font:inherit; font-weight:600; padding:0 18px; border:0; border-radius:12px; background:var(--cor); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  header { display:flex; justify-content:flex-end; padding:10px 12px; border-bottom:1px solid var(--borda); }
+  #voz { padding:8px 14px; background:var(--bot); color:var(--texto); }
+</style>
+</head>
+<body>
+<main>
+  <header><button type="button" id="voz"></button>
+  </header>
+  <div id="mensagens" aria-live="polite"></div>
+  <form id="form">
+    <textarea id="entrada" rows="1" placeholder="Digite sua mensagem" aria-label="Mensagem"></textarea>
+    <button id="enviar">Enviar</button>
+  </form>
+</main>
+
+<script>
+
+  const form = document.getElementById("form");
+  const entrada = document.getElementById("entrada");
+  const botao = document.getElementById("enviar");
+  const mensagens = document.getElementById("mensagens");
+
+  // identifica a conversa, para o agente ter memória
+  const sessionId = Date.now().toString(36) + Math.random().toString(36).slice(2);
+
+  function adicionar(texto, quem) {
+    const div = document.createElement("div");
+    div.className = "msg " + quem;
+    div.textContent = texto;
+    mensagens.appendChild(div);
+    mensagens.scrollTop = mensagens.scrollHeight;
+    return div;
+  }
+
+  // ---- Voz (não interfere no webhook) ----
+  const botaoVoz = document.getElementById("voz");
+  const player = new Audio();
+  const SILENCIO = "data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==";
+  let vozAtiva = true;
+  let pedido = 0; // descarta áudios de respostas antigas
+  let liberado = false;
+  try { vozAtiva = localStorage.getItem("voz") !== "off"; } catch {}
+
+  function pintarBotao() {
+    botaoVoz.textContent = vozAtiva ? "🔊 Voz ligada" : "🔇 Voz desligada";
+    botaoVoz.setAttribute("aria-pressed", vozAtiva);
+  }
+
+  // navegadores só tocam áudio depois de um clique/toque do usuário
+  function liberarAudio() {
+    if (liberado) return;
+    player.src = SILENCIO;
+    player.play().then(() => liberado = true).catch(() => {});
+  }
+
+  botaoVoz.addEventListener("click", () => {
+    vozAtiva = !vozAtiva;
+    pedido++;
+    player.pause();
+    if (vozAtiva) liberarAudio();
+    try { localStorage.setItem("voz", vozAtiva ? "on" : "off"); } catch {}
+    pintarBotao();
+  });
+  pintarBotao();
+
+  async function falar(texto) {
+    const meu = ++pedido;
+    if (!vozAtiva || !cfg.chave || !cfg.voz) return;
+    const limpo = texto
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, "")
+      .replace(/[*_`#>]/g, "")
+      .trim().slice(0, 2000);
+    if (!limpo) return;
+    try {
+      const r = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + encodeURIComponent(cfg.voz) + "/stream?output_format=mp3_44100_128", {
+        method: "POST",
+        headers: { "xi-api-key": cfg.chave, "Content-Type": "application/json" },
+        body: JSON.stringify({ text: limpo, model_id: "eleven_flash_v2_5", language_code: "pt" })
+      });
+      if (!r.ok) throw new Error("TTS " + r.status);
+      const blob = await r.blob();
+      if (meu !== pedido || !vozAtiva) return;
+      URL.revokeObjectURL(player.src);
+      player.src = URL.createObjectURL(blob);
+      await player.play();
+    } catch (erro) {
+      adicionar("Sem áudio (" + erro.message + "). Confira a chave e o Voice ID.", "bot");
+    }
+  }
+
+  function lerResposta(corpo) {
+    let dados;
+    try { dados = JSON.parse(corpo); } catch { return corpo; }
+    if (Array.isArray(dados)) dados = dados[0];
+    if (typeof dados === "string") return dados;
+    return dados?.output ?? dados?.text ?? dados?.response ?? dados?.message ?? JSON.stringify(dados);
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const texto = entrada.value.trim();
+    if (!texto || botao.disabled) return;
+
+    pedido++;
+    player.pause();
+    if (vozAtiva) liberarAudio();
+    adicionar(texto, "eu");
+    entrada.value = "";
+    botao.disabled = true;
+    const resposta = adicionar("Digitando...", "bot");
+
+    try {
+      const r = await fetch(cfg.webhook, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatInput: texto, sessionId })
+      });
+      if (!r.ok) throw new Error("o n8n respondeu com erro " + r.status);
+      const textoAgente = lerResposta(await r.text());
+      resposta.textContent = textoAgente || "O n8n respondeu vazio.";
+      if (textoAgente) falar(String(textoAgente)); // sem await: não trava o chat
+    } catch (erro) {
+      resposta.textContent = "Não consegui obter a resposta: " + erro.message;
+    }
+
+    botao.disabled = false;
+    mensagens.scrollTop = mensagens.scrollHeight;
+    entrada.focus();
+  });
+
+  // Enter envia, Shift+Enter quebra linha
+  entrada.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+</script>
+</body>
+</html>
