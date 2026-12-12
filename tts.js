@@ -1,5 +1,5 @@
 // Função serverless (Vercel). A chave fica só aqui, lida da variável de ambiente.
-const VOICE_ID = "lWq4KDY8znfkV0DrK8Vb";
+const VOICE_ID = "9afT2FhrAQ97dKxnQRfT";
 const LIMITE = 2000; // máximo de caracteres por áudio (protege seus créditos)
 
 module.exports = async (req, res) => {
