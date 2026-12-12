@@ -7,9 +7,11 @@
 const cfg = {
   webhook: "http://localhost:5678/webhook/Agente",
   chave:   "sk_ba25bab5ade35b2444e1930b72bf30eaeb09761ed8c7b50b",
-  voz:     "9afT2FhrAQ97dKxnQRfT"
+  voz:     "NFmEzNOony1UsEJGXLth"
 };
 // ===========================================================
+// remove espaços colados sem querer
+for (const k in cfg) cfg[k] = cfg[k].trim();
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat</title>
@@ -28,12 +30,15 @@ const cfg = {
   button { font:inherit; font-weight:600; padding:0 18px; border:0; border-radius:12px; background:var(--cor); color:#fff; cursor:pointer; }
   button:disabled { opacity:.5; cursor:default; }
   header { display:flex; justify-content:flex-end; padding:10px 12px; border-bottom:1px solid var(--borda); }
+  #status { flex:1; align-self:center; font-size:14px; opacity:.75; }
+  #mic { padding:8px 14px; background:var(--bot); color:var(--texto); }
+  #mic[aria-pressed="true"] { background:var(--cor); color:#fff; }
   #voz { padding:8px 14px; background:var(--bot); color:var(--texto); }
 </style>
 </head>
 <body>
 <main>
-  <header><button type="button" id="voz"></button>
+  <header><span id="status" aria-live="polite"></span><button type="button" id="mic" aria-pressed="false">🎤 Modo voz</button><button type="button" id="voz"></button>
   </header>
   <div id="mensagens" aria-live="polite"></div>
   <form id="form">
@@ -68,6 +73,7 @@ const cfg = {
   let vozAtiva = true;
   let pedido = 0; // descarta áudios de respostas antigas
   let liberado = false;
+  let gerando = false; // áudio sendo gerado
   try { vozAtiva = localStorage.getItem("voz") !== "off"; } catch {}
 
   function pintarBotao() {
@@ -85,6 +91,7 @@ const cfg = {
   botaoVoz.addEventListener("click", () => {
     vozAtiva = !vozAtiva;
     pedido++;
+    gerando = false;
     player.pause();
     if (vozAtiva) liberarAudio();
     try { localStorage.setItem("voz", vozAtiva ? "on" : "off"); } catch {}
@@ -101,13 +108,18 @@ const cfg = {
       .replace(/[*_`#>]/g, "")
       .trim().slice(0, 2000);
     if (!limpo) return;
+    gerando = true;
     try {
       const r = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + encodeURIComponent(cfg.voz) + "/stream?output_format=mp3_44100_128", {
         method: "POST",
         headers: { "xi-api-key": cfg.chave, "Content-Type": "application/json" },
         body: JSON.stringify({ text: limpo, model_id: "eleven_flash_v2_5", language_code: "pt" })
       });
-      if (!r.ok) throw new Error("TTS " + r.status);
+      if (!r.ok) {
+        const info = await r.json().catch(() => ({}));
+        const motivo = info.detail?.message || info.detail?.status || info.detail?.[0]?.msg || "";
+        throw new Error("TTS " + r.status + " " + motivo);
+      }
       const blob = await r.blob();
       if (meu !== pedido || !vozAtiva) return;
       URL.revokeObjectURL(player.src);
@@ -116,7 +128,84 @@ const cfg = {
     } catch (erro) {
       adicionar("Sem áudio (" + erro.message + "). Confira a chave e o Voice ID.", "bot");
     }
+    finally {
+      if (meu === pedido) gerando = false;
+    }
   }
+
+  // ---- Modo voz: só envia depois que você diz "agente" ----
+  const Reconhecimento = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const botaoMic = document.getElementById("mic");
+  const status = document.getElementById("status");
+  let modoVoz = false, ouvindo = false, acordado = false, espera, rec;
+
+  function dormir() {
+    acordado = false;
+    clearTimeout(espera);
+    status.textContent = modoVoz ? 'Diga "agente"' : "";
+  }
+
+  function acordar() {
+    acordado = true;
+    status.textContent = "Pode falar...";
+    clearTimeout(espera);
+    espera = setTimeout(dormir, 10000);
+  }
+
+  function mandar(texto) {
+    dormir();
+    status.textContent = "Respondendo...";
+    entrada.value = texto;
+    form.requestSubmit();
+  }
+
+  function desligarMic(aviso) {
+    modoVoz = false;
+    botaoMic.setAttribute("aria-pressed", false);
+    rec?.abort();
+    dormir();
+    status.textContent = aviso || "";
+  }
+
+  if (Reconhecimento) {
+    rec = new Reconhecimento();
+    rec.lang = "pt-BR";
+    rec.continuous = true;
+    rec.onstart = () => ouvindo = true;
+    rec.onend = () => ouvindo = false;
+    rec.onerror = (e) => {
+      if (["not-allowed", "service-not-allowed", "audio-capture", "network"].includes(e.error))
+        desligarMic("Erro no microfone: " + e.error);
+    };
+    rec.onresult = (e) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (!e.results[i].isFinal || botao.disabled) continue;
+        const fala = e.results[i][0].transcript.trim();
+        if (acordado) { if (fala) mandar(fala); continue; }
+        const achou = fala.match(/\bagente\b[\s,.!?:]*(.*)/i);
+        if (!achou) continue;
+        achou[1] ? mandar(achou[1]) : acordar();
+      }
+    };
+
+    // pausa o microfone enquanto o agente pensa ou fala, para não ouvir a si mesmo
+    setInterval(() => {
+      if (!modoVoz) return;
+      const ocupado = botao.disabled || gerando || !player.paused;
+      if (ocupado) { if (ouvindo) rec.abort(); return; }
+      if (status.textContent === "Respondendo...") dormir();
+      if (!ouvindo) { try { rec.start(); } catch {} }
+    }, 300);
+  }
+
+  botaoMic.addEventListener("click", () => {
+    if (!Reconhecimento) { status.textContent = "Use o Chrome ou o Edge"; return; }
+    if (modoVoz) return desligarMic();
+    modoVoz = true;
+    botaoMic.setAttribute("aria-pressed", true);
+    liberarAudio();
+    dormir();
+  });
 
   function lerResposta(corpo) {
     let dados;
@@ -132,6 +221,7 @@ const cfg = {
     if (!texto || botao.disabled) return;
 
     pedido++;
+    gerando = false;
     player.pause();
     if (vozAtiva) liberarAudio();
     adicionar(texto, "eu");
