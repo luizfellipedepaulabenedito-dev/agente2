@@ -142,7 +142,7 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
   function dormir() {
     acordado = false;
     clearTimeout(espera);
-    status.textContent = modoVoz ? 'Diga "agente"' : "";
+    status.textContent = modoVoz ? 'Diga "Jarvis"' : "";
   }
 
   function acordar() {
@@ -182,7 +182,7 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
         if (!e.results[i].isFinal || botao.disabled) continue;
         const fala = e.results[i][0].transcript.trim();
         if (acordado) { if (fala) mandar(fala); continue; }
-        const achou = fala.match(/\bagente\b[\s,.!?:]*(.*)/i);
+        const achou = fala.match(/\bJarvis\b[\s,.!?:]*(.*)/i);
         if (!achou) continue;
         achou[1] ? mandar(achou[1]) : acordar();
       }
