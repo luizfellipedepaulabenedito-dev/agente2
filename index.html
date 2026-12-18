@@ -301,10 +301,19 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
   }
 
   // ---- mensagens na tela ----
+
+function limparTagsAudio(texto) {
+  return texto.replace(
+    /\[(?:excited|laughs|laughing|chuckles|whispers|sighs|sad|angry|curious|sarcastic|softly|shouting)\]/gi,
+    ""
+  ).replace(/\s{2,}/g, " ").trim();
+}
+
   function criarMsg(m) {
     const el = document.createElement("article");
     el.className = "msg " + m.quem;
-    el._texto = m.texto;
+    el._texto = limparTagsAudio(m.texto);
+el._fala = m.texto;
     const cab = document.createElement("div");
     cab.className = "cab";
     cab.innerHTML = '<strong class="quem">' + (m.quem === "eu" ? "Você" : "Agente") + "</strong><time>" + hora(m.t) + "</time>" +
@@ -314,7 +323,7 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
       "</span>";
     const corpo = document.createElement("div");
     corpo.className = "corpo";
-    if (m.quem === "bot") corpo.innerHTML = md(m.texto); else corpo.textContent = m.texto;
+    if (m.quem === "bot") corpo.innerHTML = md(limparTagsAudio(m.texto));
     el.append(cab, corpo);
     return el;
   }
@@ -368,7 +377,7 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
     if (!b) return;
     const a = b.dataset.acao, msg = b.closest(".msg");
     if (a === "copiar") copiar(msg._texto);
-    else if (a === "ouvir") falar(msg._texto, true);
+   else if (a === "ouvir") falar(msg._fala || msg._texto, true);
     else if (a === "copiar-cod") copiar(b.closest(".codigo").querySelector("code").textContent);
     else if (a === "retry") { msg.remove(); enviar(ultimaPergunta, true); }
   });
@@ -459,17 +468,19 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
       .trim().slice(0, 2000);
     if (!limpo) return;
     gerando = true;
-    try {
+     try {
       const r = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + encodeURIComponent(cfg.voz) + "/stream?output_format=mp3_44100_128", {
         method: "POST",
         headers: { "xi-api-key": cfg.chave, "Content-Type": "application/json" },
-        body: JSON.stringify({ text: limpo, model_id: "eleven_flash_v2_5", language_code: "pt" })
+        body: JSON.stringify({ text: limpo, model_id: "eleven_v3" })
       });
+
       if (!r.ok) {
         const info = await r.json().catch(() => ({}));
         const motivo = info.detail?.message || info.detail?.status || info.detail?.[0]?.msg || "";
         throw new Error("TTS " + r.status + " " + motivo);
       }
+
       const blob = await r.blob();
       if (meu !== pedido || (!vozAtiva && !forcar)) return;
       URL.revokeObjectURL(player.src);
@@ -477,8 +488,7 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
       await player.play();
     } catch (erro) {
       toast("Sem áudio (" + erro.message + "). Confira a chave e o Voice ID.");
-    }
-    finally {
+    } finally {
       if (meu === pedido) gerando = false;
     }
   }
