@@ -157,7 +157,7 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
       <div id="estado" aria-live="polite">Disponível</div>
     </div>
     <button type="button" class="btn-top" id="parar" hidden aria-label="Parar áudio"><svg class="i" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span class="rot">Parar</span></button>
-    <button type="button" class="btn-top" id="mic" aria-pressed="false" title="Ligue e diga “agente” antes do pedido"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="rot">Modo voz</span></button>
+    <button type="button" class="btn-top" id="mic" aria-pressed="false" title="Ligue e diga “Jarvis” antes do pedido"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="rot">Modo voz</span></button>
     <button type="button" class="btn-top" id="voz"></button>
     <div class="menu-wrap">
       <button type="button" class="btn-top so-icone" id="menuBtn" aria-label="Mais opções" aria-haspopup="true" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button>
@@ -173,7 +173,7 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
     <section class="vazio" id="vazio">
       <div class="dial" data-e="parado" aria-hidden="true"></div>
       <h2>Conversa nova</h2>
-      <p>Ligue o modo voz e diga “agente” antes do pedido, ou escreva no campo abaixo.</p>
+      <p>Ligue o modo voz e diga “Jarvis” antes do pedido, ou escreva no campo abaixo.</p>
       <dl class="info">
         <div><dt>Sessão</dt><dd id="infoSessao"></dd></div>
         <div><dt>Voz das respostas</dt><dd id="infoVoz"></dd></div>
@@ -302,18 +302,18 @@ for (const k in cfg) cfg[k] = cfg[k].trim();
 
   // ---- mensagens na tela ----
 
-function limparTagsAudio(texto) {
-  return texto.replace(
-    /\[(?:excited|laughs|laughing|chuckles|whispers|sighs|sad|angry|curious|sarcastic|softly|shouting)\]/gi,
-    ""
-  ).replace(/\s{2,}/g, " ").trim();
-}
+  function limparTagsAudio(texto) {
+    return texto.replace(
+      /\[(?:excited|laughs|laughing|chuckles|whispers|sighs|sad|angry|curious|sarcastic|softly|shouting)\]/gi,
+      ""
+    ).replace(/\s{2,}/g, " ").trim();
+  }
 
   function criarMsg(m) {
     const el = document.createElement("article");
     el.className = "msg " + m.quem;
     el._texto = limparTagsAudio(m.texto);
-el._fala = m.texto;
+    el._fala = m.texto;
     const cab = document.createElement("div");
     cab.className = "cab";
     cab.innerHTML = '<strong class="quem">' + (m.quem === "eu" ? "Você" : "Agente") + "</strong><time>" + hora(m.t) + "</time>" +
@@ -377,7 +377,7 @@ el._fala = m.texto;
     if (!b) return;
     const a = b.dataset.acao, msg = b.closest(".msg");
     if (a === "copiar") copiar(msg._texto);
-   else if (a === "ouvir") falar(msg._fala || msg._texto, true);
+    else if (a === "ouvir") falar(msg._fala || msg._texto, true);
     else if (a === "copiar-cod") copiar(b.closest(".codigo").querySelector("code").textContent);
     else if (a === "retry") { msg.remove(); enviar(ultimaPergunta, true); }
   });
@@ -468,7 +468,7 @@ el._fala = m.texto;
       .trim().slice(0, 2000);
     if (!limpo) return;
     gerando = true;
-     try {
+    try {
       const r = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + encodeURIComponent(cfg.voz) + "/stream?output_format=mp3_44100_128", {
         method: "POST",
         headers: { "xi-api-key": cfg.chave, "Content-Type": "application/json" },
@@ -493,7 +493,7 @@ el._fala = m.texto;
     }
   }
 
-  // ---- Modo voz: só envia depois que você diz "agente" ----
+  // ---- Modo voz: só envia depois que você diz "Jarvis" ----
   const Reconhecimento = window.SpeechRecognition || window.webkitSpeechRecognition;
   const botaoMic = $("mic");
   const status = $("status");
@@ -527,10 +527,53 @@ el._fala = m.texto;
     status.textContent = aviso || "";
   }
 
+  // ---- detecção tolerante da palavra de ativação ----
+  const semAcento = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+  function distancia(a, b) {
+    const m = a.length, n = b.length;
+    const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+    for (let j = 1; j <= n; j++) d[0][j] = j;
+    for (let i = 1; i <= m; i++)
+      for (let j = 1; j <= n; j++)
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[m][n];
+  }
+
+  const APELIDOS = new Set(["jarvis","jarbas","garvis","charvis","jervis","darvis","jarves","jarvez","jarvi","javis","jaris","arvis","harvis","iarvis","yarvis","jarvice","jarvys","jarvs"]);
+
+  function pareceJarvis(w, frouxo) {
+    if (!w || w.length < 4 || w.length > 8) return false;
+    if (APELIDOS.has(w)) return true;
+    const d = distancia(w, "jarvis");
+    return d <= 1 || (frouxo && d <= 2 && /^[jgcxdyh]/.test(w));
+  }
+
+  // devolve { resto } se achar o chamado; resto = o que foi dito depois dele
+  function acharChamado(fala) {
+    const orig = fala.trim().split(/\s+/).filter(Boolean);
+    const norm = orig.map((w) => semAcento(w).replace(/[^a-z]/g, ""));
+    const tamanho = (i) => {
+      if (pareceJarvis(norm[i], true)) return 1;
+      if (i + 1 < norm.length && norm[i].length <= 3 && pareceJarvis(norm[i] + norm[i + 1], false)) return 2;
+      return 0;
+    };
+    for (let i = 0; i < norm.length; i++) {
+      let n = tamanho(i);
+      if (!n) continue;
+      let fim = i + n;
+      while (fim < norm.length && (n = tamanho(fim))) fim += n; // pula "jarvis jarvis"
+      return { resto: orig.slice(fim).join(" ").replace(/^[\s,.!?:;-]+/, "") };
+    }
+    return null;
+  }
+
   if (Reconhecimento) {
     rec = new Reconhecimento();
     rec.lang = "pt-BR";
     rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 5;
     rec.onstart = () => ouvindo = true;
     rec.onend = () => ouvindo = false;
     rec.onerror = (e) => {
@@ -539,12 +582,27 @@ el._fala = m.texto;
     };
     rec.onresult = (e) => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (!e.results[i].isFinal || botao.disabled) continue;
-        const fala = e.results[i][0].transcript.trim();
-        if (acordado) { if (fala) mandar(fala); continue; }
-        const achou = fala.match(/\b(?:j[aá]rv[ie][sz]|g[aá]rvis)\b[\s,.!?:]*(.*)/i);
-        if (!achou) continue;
-        achou[1] ? mandar(achou[1]) : acordar();
+        const r = e.results[i];
+        if (botao.disabled) continue;
+
+        // olha todas as alternativas que o navegador sugeriu
+        let chamado = null, fala = r[0].transcript.trim();
+        for (let a = 0; a < r.length; a++) {
+          const t = r[a].transcript.trim();
+          const c = acharChamado(t);
+          if (c) { chamado = c; fala = t; break; }
+        }
+
+        // resultado parcial: já acorda, sem esperar você terminar de falar
+        if (!r.isFinal) {
+          if (!acordado && chamado) acordar();
+          continue;
+        }
+
+        if (acordado || chamado) {
+          const comando = chamado ? chamado.resto : fala;
+          if (comando) mandar(comando); else acordar();
+        }
       }
     };
 
